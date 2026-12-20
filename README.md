@@ -4,4 +4,4 @@ Earlier prototype for checking policy before an agent action. Start with the [th
 
 For a smaller, runnable example of approval and recovery, see the [CF-KYA Refund Sandbox](https://github.com/LunaTIKTOK/cf-kya-refund-sandbox).
 
-[Previous README and examples](../../commits/main/README.md)
+[Previous README and examples](https://github.com/LunaTIKTOK/Cognitive-Firewall-Aperture/commits/main/README.md)
