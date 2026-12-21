@@ -7,3 +7,5 @@ The graph examples and utility are in `claim_graph.py`; `python -B demo_domain_m
 For a smaller, runnable example of approval and recovery, see the [CF-KYA Refund Sandbox](https://github.com/LunaTIKTOK/cf-kya-refund-sandbox).
 
 [Previous README and examples](https://github.com/LunaTIKTOK/Cognitive-Firewall-Aperture/commits/main/README.md)
+
+[Run the evidence and task firewall example](examples/evidence-task-firewall): separate typed evidence from hypotheses, and validate new tasks against a fixed objective.

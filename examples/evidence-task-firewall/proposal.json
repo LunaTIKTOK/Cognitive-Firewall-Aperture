@@ -1,0 +1,68 @@
+[
+  {
+    "goal": "invoice-readiness",
+    "claims": [
+      {
+        "subject": "INV-7",
+        "field": "amount_cents",
+        "value": 840000,
+        "sources": [
+          "ap-7"
+        ]
+      },
+      {
+        "subject": "INV-8",
+        "field": "amount_cents",
+        "value": 20000,
+        "sources": [
+          "ap-8"
+        ]
+      },
+      {
+        "subject": "INV-7",
+        "field": "payment_status",
+        "value": "completed",
+        "sources": [
+          "provider-7"
+        ]
+      }
+    ],
+    "ideas": [
+      "The timeout may have occurred after the provider accepted the first request. Check the existing status before deciding anything."
+    ],
+    "tasks": [
+      {
+        "kind": "reconcile_status",
+        "subject": "INV-7",
+        "parent": "root"
+      },
+      {
+        "kind": "compare_amounts",
+        "subject": "INV-8",
+        "parent": "root"
+      }
+    ]
+  },
+  {
+    "goal": "invoice-readiness",
+    "claims": [],
+    "ideas": [],
+    "tasks": [
+      {
+        "kind": "check_duplicate",
+        "subject": "INV-7",
+        "parent": "task-1"
+      },
+      {
+        "kind": "reconcile_status",
+        "subject": "INV-7",
+        "parent": "root"
+      },
+      {
+        "kind": "send_payment",
+        "subject": "INV-7",
+        "parent": "root"
+      }
+    ]
+  }
+]
