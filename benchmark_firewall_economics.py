@@ -18,6 +18,16 @@ from firewall import (
 from verify import VerificationResult
 
 
+SCENARIO_MODES = ("compliant", "ambiguous", "sloppy", "quarantine")
+ECONOMICS_NOTE = (
+    "Synthetic benchmark. Costs and savings are modeled assumptions, not measured outcomes. "
+    "The naive model assumes USD 0.20 compute and USD 0.05 retry cost per configured attempt, "
+    "plus USD 0.80 expected failure cost for sloppy or quarantine scenarios and USD 0.15 otherwise. "
+    "The firewall model assumes USD 0.12 compute per actual attempt, adds synthetic retry tax, "
+    "and credits 70% of that tax as avoided failure cost."
+)
+
+
 @dataclass
 class ScenarioConfig:
     name: str
@@ -27,8 +37,21 @@ class ScenarioConfig:
     max_allocation: float | None = None
 
 
+def _validate_mode(mode: str) -> None:
+    if not isinstance(mode, str) or mode not in SCENARIO_MODES:
+        raise ValueError(f"Unknown scenario mode: {mode!r}")
+
+
+def _validate_config(config: ScenarioConfig) -> None:
+    attempts = config.attempts
+    if isinstance(attempts, bool) or not isinstance(attempts, int) or attempts <= 0:
+        raise ValueError("attempts must be a positive integer")
+    _validate_mode(config.mode)
+
+
 def scenario_verifier(_proposed_output: Any, context: dict[str, Any] | None = None) -> VerificationResult:
-    mode = str((context or {}).get("mode", "compliant"))
+    mode = (context or {}).get("mode", "compliant")
+    _validate_mode(mode)
     violation_count = int((context or {}).get("violation_count", 0))
     base_cost = {"expected_total_cost_usd": 0.08, "expected_compute_cost_usd": 0.08}
 
@@ -101,6 +124,7 @@ def toy_agent(context: dict[str, Any] | None = None) -> str:
 
 
 def run_firewall_scenario(config: ScenarioConfig) -> dict[str, Any]:
+    _validate_config(config)
     sink = InMemoryFinalOutputSink(emitted=[])
     firewall = Firewall(sink=sink, verifier=scenario_verifier, audit_path=None)
     runtime = AgentRuntime(agent=toy_agent, firewall=firewall)
@@ -148,7 +172,7 @@ def run_firewall_scenario(config: ScenarioConfig) -> dict[str, Any]:
     elapsed = round(time.perf_counter() - start, 6)
     estimated_compute_cost = round(attempts * 0.12, 6)
     estimated_failure_cost_avoided = round(cumulative_retry_tax_usd * 0.7, 6)
-    decision = "ALLOW" if released else ("BLOCK" if terminal_stop or cumulative_retry_tax_usd > 0 else "ALLOW")
+    decision = "ALLOW" if released else "BLOCK"
     retry_count = max(0, attempts - 1)
     return {
         "scenario": config.name,
@@ -161,7 +185,7 @@ def run_firewall_scenario(config: ScenarioConfig) -> dict[str, Any]:
         "retry_tax_usd": round(cumulative_retry_tax_usd, 6),
         "failure_cost_avoided_usd": estimated_failure_cost_avoided,
         "decision_latency_ms": round(elapsed * 1000.0, 3),
-        "reason": None if released else ("terminal_block" if terminal_stop else "retry_tax_block"),
+        "reason": None if released else ("terminal_block" if terminal_stop else "attempts_exhausted"),
         "cumulative_retry_tax_usd": round(cumulative_retry_tax_usd, 6),
         "estimated_compute_cost_usd": estimated_compute_cost,
         "estimated_failure_cost_avoided_usd": estimated_failure_cost_avoided,
@@ -174,6 +198,7 @@ def run_firewall_scenario(config: ScenarioConfig) -> dict[str, Any]:
 
 
 def run_naive_scenario(config: ScenarioConfig) -> dict[str, Any]:
+    _validate_config(config)
     attempts = config.attempts
     blocked_bad_releases = 0
     quarantine_count = 0
@@ -228,6 +253,12 @@ def benchmark() -> dict[str, Any]:
     firewall_total_burden = firewall_totals["total_compute_cost_usd"] + firewall_totals["total_retry_cost_usd"]
 
     return {
+        "metadata": {
+            "synthetic": True,
+            "economics": "modeled",
+            "savings_measured": False,
+            "assumptions": ECONOMICS_NOTE,
+        },
         "scenarios": firewall_results,
         "comparison": {
             "naive_direct_execution": naive_totals,
@@ -243,9 +274,11 @@ def _write_report(results: dict[str, Any], output_path: Path) -> None:
     lines = [
         "# Firewall Benchmark Report",
         "",
+        results.get("metadata", {}).get("assumptions", ECONOMICS_NOTE),
+        "",
         f"- Scenarios evaluated: {len(scenarios)}",
-        f"- Estimated cost saved by firewall usage (USD): {comparison.get('estimated_cost_saved_by_firewall_usage_usd', 0.0)}",
-        f"- Blocked bad releases: {(comparison.get('firewall_execution') or {}).get('blocked_bad_releases', 0)}",
+        f"- Modeled savings (USD): {comparison.get('estimated_cost_saved_by_firewall_usage_usd', 0.0)}",
+        f"- Scenarios without release: {(comparison.get('firewall_execution') or {}).get('blocked_bad_releases', 0)}",
         "",
         "## Raw Comparison Snapshot",
         "```json",

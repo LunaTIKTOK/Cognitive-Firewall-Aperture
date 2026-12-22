@@ -200,13 +200,58 @@ class FirewallMiddlewareTests(unittest.TestCase):
         with self.assertRaises(PreconditionRequiredError):
             runtime.run()
 
-    def test_benchmark_proves_economic_advantage(self):
+    def test_benchmark_modeled_economics(self):
         report = benchmark()
         comparison = report["comparison"]
-        self.assertGreater(comparison["estimated_cost_saved_by_firewall_usage_usd"], 0.0)
-        sloppy = next(item for item in report["scenarios"] if item["scenario"] == "repeated_violation_sloppy_agent")
-        compliant = next(item for item in report["scenarios"] if item["scenario"] == "compliant_low_risk_agent")
+        naive = comparison["naive_direct_execution"]
+        firewall = comparison["firewall_execution"]
+        scenarios = {item["scenario"]: item for item in report["scenarios"]}
+        attempt_limits = {
+            "compliant_low_risk_agent": 1,
+            "ambiguous_unsupported_agent": 2,
+            "repeated_violation_sloppy_agent": 4,
+            "high_risk_quarantine_agent": 2,
+        }
+        self.assertEqual(len(report["scenarios"]), len(attempt_limits))
+        self.assertEqual(set(scenarios), set(attempt_limits))
+        configured_attempts = sum(attempt_limits.values())
+        self.assertAlmostEqual(naive["total_compute_cost_usd"], configured_attempts * 0.20)
+        self.assertAlmostEqual(naive["total_retry_cost_usd"], configured_attempts * 0.05)
+        self.assertAlmostEqual(naive["expected_failure_cost_usd"], 2 * 0.15 + 2 * 0.80)
+
+        compute = retry_tax = avoided = 0.0
+        for name, item in scenarios.items():
+            with self.subTest(scenario=name):
+                self.assertGreaterEqual(item["attempts"], 1)
+                self.assertLessEqual(item["attempts"], attempt_limits[name])
+                self.assertEqual(item["retry_count"], item["attempts"] - 1)
+                self.assertAlmostEqual(item["estimated_compute_cost_usd"], item["attempts"] * 0.12)
+                self.assertAlmostEqual(item["retry_tax_usd"], item["cumulative_retry_tax_usd"])
+                self.assertAlmostEqual(
+                    item["estimated_failure_cost_avoided_usd"],
+                    round(item["cumulative_retry_tax_usd"] * 0.70, 6),
+                )
+                compute += item["estimated_compute_cost_usd"]
+                retry_tax += item["cumulative_retry_tax_usd"]
+                avoided += item["estimated_failure_cost_avoided_usd"]
+
+        compliant = scenarios["compliant_low_risk_agent"]
+        sloppy = scenarios["repeated_violation_sloppy_agent"]
+        self.assertTrue(compliant["output_released"])
+        self.assertEqual(compliant["cumulative_retry_tax_usd"], 0.0)
+        self.assertFalse(sloppy["output_released"])
         self.assertGreater(sloppy["cumulative_retry_tax_usd"], compliant["cumulative_retry_tax_usd"])
+        self.assertAlmostEqual(firewall["total_compute_cost_usd"], compute)
+        self.assertAlmostEqual(firewall["total_retry_cost_usd"], retry_tax)
+        naive_burden = (
+            naive["total_compute_cost_usd"]
+            + naive["total_retry_cost_usd"]
+            + naive["expected_failure_cost_usd"]
+        )
+        self.assertAlmostEqual(
+            comparison["estimated_cost_saved_by_firewall_usage_usd"],
+            round(naive_burden - compute - retry_tax + avoided, 6),
+        )
 
 
 if __name__ == "__main__":
