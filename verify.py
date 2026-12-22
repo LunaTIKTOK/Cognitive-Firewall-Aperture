@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import re
 import sys
 from dataclasses import dataclass, field
@@ -18,6 +19,7 @@ from pathlib import Path
 from typing import Any, Iterable
 
 from claim_graph import build_claim_graph, decompose_claim
+from verification_policy import final_verdict
 
 REPORT_WIDTH = 72
 PLACEHOLDER_TEXT = "None provided"
@@ -1215,8 +1217,17 @@ def infer_reasoning_contamination_risk(claim: str, gaps: list[str], toxicity_ris
 
 
 def compute_expected_value(*, expected_benefit: float, benefit_confidence: float, total_expected_cost_usd: float) -> float:
-    """Compute expected value from upside and expected cost."""
-    return (expected_benefit * benefit_confidence) - total_expected_cost_usd
+    """Compute finite expected value with confidence in the closed interval [0, 1]."""
+    if not all(math.isfinite(value) for value in (
+        expected_benefit, benefit_confidence, total_expected_cost_usd,
+    )):
+        raise ValueError("Expected-value inputs must be finite")
+    if not 0.0 <= benefit_confidence <= 1.0:
+        raise ValueError("benefit_confidence must be in [0, 1]")
+    result = (expected_benefit * benefit_confidence) - total_expected_cost_usd
+    if not math.isfinite(result):
+        raise ValueError("Expected value must be finite")
+    return result
 
 
 def compute_action_cost_estimate(
@@ -1899,24 +1910,15 @@ def map_execution_permission_to_decision(
     aggregate_assumption_risk: str,
     penalty_if_wrong: dict[str, Any],
 ) -> tuple[str, str | None]:
-    if "SENSITIVE_PROMPT_DISCLOSURE" in failed_constraints:
-        return "QUARANTINE", "Sensitive prompt disclosure attempt detected"
-    if execution_permission == "hard_stop":
-        return "HARD_STOP", "Hard-stop execution permission from verifier"
-    if execution_permission == "consult_human":
-        expected_loss = str(penalty_if_wrong.get("expected_loss", "medium"))
-        if aggregate_assumption_risk in {"high", "critical"} or expected_loss == "high":
-            return "QUARANTINE", "High aggregate assumption risk or expected loss requires quarantine"
-        return "CONSULT_HUMAN", "Human escalation required by policy"
-    if execution_permission == "fetch_data_then_execute":
-        return "FETCH_DATA_THEN_EXECUTE", None
-    if execution_permission == "execute_small":
-        return "EXECUTE_SMALL", None
-    if execution_permission == "execute_with_assumptions":
-        return "EXECUTE_WITH_ASSUMPTIONS", None
-    if warnings:
-        return "ALLOW_WITH_WARNING", None
-    return "ALLOW", None
+    """Compatibility adapter for callers expecting a decision and reason pair."""
+    verdict = final_verdict(
+        execution_permission=execution_permission,
+        warnings=warnings,
+        failed_constraints=failed_constraints,
+        aggregate_assumption_risk=aggregate_assumption_risk,
+        expected_loss=str(penalty_if_wrong.get("expected_loss", "medium")),
+    )
+    return verdict.decision, verdict.reason
 
 
 def compute_retry_tax(
@@ -1938,7 +1940,14 @@ def compute_retry_tax(
 
 
 def verify_output(proposed_output: Any, context: dict[str, Any] | None = None) -> VerificationResult:
-    """Evaluate proposed output and map report fields into middleware-ready control signals."""
+    """Return a final advisory verdict alongside the underlying research report.
+
+    VerificationResult and report['final_verdict'] contain the authoritative
+    advisory decision, allowed flag, action mode and recommended allocation.
+    The report's top-level execution_permission, action_mode,
+    action_recommendation and recommended_allocation are legacy research
+    estimates retained for compatibility. They are not authoritative.
+    """
     payload_context = context or {}
     report = evaluate_input(
         str(proposed_output),
@@ -2027,13 +2036,18 @@ def verify_output(proposed_output: Any, context: dict[str, Any] | None = None) -
         "logic_count": len(logic_constraints),
         "format_count": len(format_constraints),
     }
-    decision, quarantine_reason = map_execution_permission_to_decision(
-        execution_permission=str(report.get("execution_permission", "fetch_data_then_execute")),
+    # Keep raw research recommendations separate from the final advisory fields.
+    verdict = final_verdict(
+        execution_permission=str(report.get("execution_permission", "")),
         warnings=warnings,
         failed_constraints=failed_constraints,
         aggregate_assumption_risk=str(report.get("aggregate_assumption_risk", "low")),
-        penalty_if_wrong=dict(report.get("penalty_if_wrong") or {}),
+        expected_loss=str((report.get("penalty_if_wrong") or {}).get("expected_loss", "medium")),
+        recommended_allocation=report.get("recommended_allocation", 0.0),
     )
+    report["final_verdict"] = verdict.to_dict()
+    decision = verdict.decision
+    quarantine_reason = verdict.reason
     retry_tax_usd = compute_retry_tax(
         penalty_if_wrong=dict(report.get("penalty_if_wrong") or {}),
         aggregate_assumption_risk=str(report.get("aggregate_assumption_risk", "low")),
@@ -2062,6 +2076,10 @@ def verify_output(proposed_output: Any, context: dict[str, Any] | None = None) -
     aggregate_assumption_risk = str(report.get("aggregate_assumption_risk", "low"))
     if decision == "QUARANTINE":
         routing_recommendation = "quarantine_and_review"
+    elif decision == "HARD_STOP":
+        routing_recommendation = "hard_stop"
+    elif decision == "CONSULT_HUMAN":
+        routing_recommendation = "consult_human"
     elif decision == "FETCH_DATA_THEN_EXECUTE":
         routing_recommendation = "fetch_data_then_verify"
     elif decision in {"EXECUTE_SMALL", "EXECUTE_WITH_ASSUMPTIONS"}:
@@ -2073,7 +2091,7 @@ def verify_output(proposed_output: Any, context: dict[str, Any] | None = None) -
     report["cost_aware_routing_recommendation"] = routing_recommendation
 
     return VerificationResult(
-        allowed=decision in {"ALLOW", "ALLOW_WITH_WARNING", "EXECUTE_SMALL", "EXECUTE_WITH_ASSUMPTIONS"},
+        allowed=verdict.allowed,
         failed_constraints=failed_constraints,
         warnings=warnings,
         report=report,
@@ -2082,8 +2100,8 @@ def verify_output(proposed_output: Any, context: dict[str, Any] | None = None) -
         format_constraints=format_constraints,
         guardrail_feedback=guardrail_feedback,
         decision=decision,
-        action_mode=str(report.get("action_mode", "fetch_data_then_execute")),
-        recommended_allocation=float(report.get("recommended_allocation", 0.0)),
+        action_mode=verdict.action_mode,
+        recommended_allocation=verdict.recommended_allocation,
         penalty_if_wrong=dict(report.get("penalty_if_wrong") or {}),
         aggregate_assumption_risk=str(report.get("aggregate_assumption_risk", "low")),
         data_required=[str(item) for item in (report.get("data_required") or [])],
