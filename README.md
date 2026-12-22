@@ -8,6 +8,6 @@ For a smaller, runnable example of approval and recovery, see the [CF-KYA Refund
 
 **[Dynamic Key Broker](https://github.com/LunaTIKTOK/Cognitive-Firewall-Aperture/tree/dynamic-key-broker-pilot/experiments/dynamic-key-broker)** — Synthetic AES-GCM encryption, one-use decrypt permits, revocation, rotation, and bounded per-key usage. 39 local tests passed; no production key management or authentication integration.
 
-**[Verification Policy Audit](https://github.com/LunaTIKTOK/Cognitive-Firewall-Aperture/tree/verify-policy-audit-pilot)** — Separate pure final advisory decision from research estimates; typed, bounded allocation and finite expected value. 49 targeted tests plus 88 subtests passed; three existing full-suite Windows SQLite cleanup failures remain. Main runtime unchanged.
+**[Verification Policy Audit](https://github.com/LunaTIKTOK/Cognitive-Firewall-Aperture/tree/verify-policy-audit-pilot)** — Separate pure final advisory decision from research estimates; typed, bounded allocation and finite expected value. All 122 local tests and 102 subtests passed; SQLite lifecycle and synthetic CI denial harness repaired on the audit branch. Main runtime unchanged.
 
 [Previous README and examples](https://github.com/LunaTIKTOK/Cognitive-Firewall-Aperture/commits/main/README.md)
