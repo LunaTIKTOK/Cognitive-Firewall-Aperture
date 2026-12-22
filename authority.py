@@ -7,6 +7,7 @@ import os
 import sqlite3
 import threading
 import uuid
+from contextlib import closing
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Literal, Protocol
@@ -128,7 +129,7 @@ class SQLiteUsedTokenStore:
     def __init__(self, path: str) -> None:
         self._path = path
         self._lock = threading.Lock()
-        with sqlite3.connect(self._path) as conn:
+        with closing(sqlite3.connect(self._path)) as conn, conn:
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS token_status (
@@ -151,7 +152,7 @@ class SQLiteUsedTokenStore:
         return status  # type: ignore[return-value]
 
     def get_status(self, token_id: str) -> TokenStatus | None:
-        with self._lock, sqlite3.connect(self._path) as conn:
+        with self._lock, closing(sqlite3.connect(self._path)) as conn, conn:
             row = conn.execute("SELECT status, expires_at FROM token_status WHERE token_id = ?", (token_id,)).fetchone()
             if not row:
                 return None
@@ -165,7 +166,7 @@ class SQLiteUsedTokenStore:
             return status
 
     def set_issued(self, token: GovernanceToken) -> None:
-        with self._lock, sqlite3.connect(self._path) as conn:
+        with self._lock, closing(sqlite3.connect(self._path)) as conn, conn:
             conn.execute(
                 """
                 INSERT INTO token_status(token_id, status, expires_at, updated_at)
@@ -177,7 +178,7 @@ class SQLiteUsedTokenStore:
             conn.commit()
 
     def _transition(self, token_id: str, from_statuses: set[str], to_status: TokenStatus) -> bool:
-        with self._lock, sqlite3.connect(self._path) as conn:
+        with self._lock, closing(sqlite3.connect(self._path)) as conn, conn:
             row = conn.execute("SELECT status, expires_at FROM token_status WHERE token_id = ?", (token_id,)).fetchone()
             if not row:
                 return False

@@ -6,6 +6,7 @@ import secrets
 import sqlite3
 import threading
 import uuid
+from contextlib import closing
 from dataclasses import dataclass
 from typing import Any, Callable
 
@@ -116,23 +117,23 @@ class SQLiteGovernanceStateStore(GovernanceStateStore):
     def __init__(self, path: str) -> None:
         self._path = path
         self._lock = threading.Lock()
-        with sqlite3.connect(self._path) as conn:
+        with closing(sqlite3.connect(self._path)) as conn, conn:
             conn.execute("CREATE TABLE IF NOT EXISTS agent_state(agent_id TEXT PRIMARY KEY, state TEXT NOT NULL)")
             conn.execute("CREATE TABLE IF NOT EXISTS token_state(token_id TEXT PRIMARY KEY, next_state TEXT NOT NULL)")
             conn.commit()
 
     def has_agent_state(self, agent_id: str) -> bool:
-        with self._lock, sqlite3.connect(self._path) as conn:
+        with self._lock, closing(sqlite3.connect(self._path)) as conn, conn:
             row = conn.execute("SELECT 1 FROM agent_state WHERE agent_id = ?", (agent_id,)).fetchone()
             return row is not None
 
     def get_agent_state(self, agent_id: str) -> str:
-        with self._lock, sqlite3.connect(self._path) as conn:
+        with self._lock, closing(sqlite3.connect(self._path)) as conn, conn:
             row = conn.execute("SELECT state FROM agent_state WHERE agent_id = ?", (agent_id,)).fetchone()
             return str(row[0]) if row else "RESEARCH"
 
     def set_agent_state(self, agent_id: str, state: str) -> None:
-        with self._lock, sqlite3.connect(self._path) as conn:
+        with self._lock, closing(sqlite3.connect(self._path)) as conn, conn:
             conn.execute(
                 "INSERT INTO agent_state(agent_id, state) VALUES(?, ?) ON CONFLICT(agent_id) DO UPDATE SET state=excluded.state",
                 (agent_id, state),
@@ -140,7 +141,7 @@ class SQLiteGovernanceStateStore(GovernanceStateStore):
             conn.commit()
 
     def set_token_next_state(self, token_id: str, next_state: str) -> None:
-        with self._lock, sqlite3.connect(self._path) as conn:
+        with self._lock, closing(sqlite3.connect(self._path)) as conn, conn:
             conn.execute(
                 "INSERT INTO token_state(token_id, next_state) VALUES(?, ?) ON CONFLICT(token_id) DO UPDATE SET next_state=excluded.next_state",
                 (token_id, next_state),
@@ -148,7 +149,7 @@ class SQLiteGovernanceStateStore(GovernanceStateStore):
             conn.commit()
 
     def pop_token_next_state(self, token_id: str, default_state: str) -> str:
-        with self._lock, sqlite3.connect(self._path) as conn:
+        with self._lock, closing(sqlite3.connect(self._path)) as conn, conn:
             row = conn.execute("SELECT next_state FROM token_state WHERE token_id = ?", (token_id,)).fetchone()
             conn.execute("DELETE FROM token_state WHERE token_id = ?", (token_id,))
             conn.commit()

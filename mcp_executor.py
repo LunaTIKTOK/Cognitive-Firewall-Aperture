@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import sqlite3
 import threading
+from contextlib import closing
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Callable, Protocol
@@ -80,7 +81,7 @@ class SQLitePaymentGate(PaymentLedger):
     def __init__(self, path: str) -> None:
         self._path = path
         self._lock = threading.Lock()
-        with sqlite3.connect(self._path) as conn:
+        with closing(sqlite3.connect(self._path)) as conn, conn:
             conn.execute(
                 "CREATE TABLE IF NOT EXISTS balances(agent_id TEXT PRIMARY KEY, balance REAL NOT NULL, locked REAL NOT NULL)"
             )
@@ -89,7 +90,7 @@ class SQLitePaymentGate(PaymentLedger):
             conn.commit()
 
     def seed_balance(self, agent_id: str, balance: float) -> None:
-        with self._lock, sqlite3.connect(self._path) as conn:
+        with self._lock, closing(sqlite3.connect(self._path)) as conn, conn:
             conn.execute(
                 "INSERT INTO balances(agent_id,balance,locked) VALUES(?,?,0.0) ON CONFLICT(agent_id) DO UPDATE SET balance=excluded.balance",
                 (agent_id, balance),
@@ -97,12 +98,12 @@ class SQLitePaymentGate(PaymentLedger):
             conn.commit()
 
     def ensure_solvency(self, agent_id: str, required_balance_usd: float) -> bool:
-        with self._lock, sqlite3.connect(self._path) as conn:
+        with self._lock, closing(sqlite3.connect(self._path)) as conn, conn:
             row = conn.execute("SELECT balance FROM balances WHERE agent_id = ?", (agent_id,)).fetchone()
             return bool(row and float(row[0]) >= required_balance_usd)
 
     def lock_bond(self, agent_id: str, amount_usd: float) -> bool:
-        with self._lock, sqlite3.connect(self._path) as conn:
+        with self._lock, closing(sqlite3.connect(self._path)) as conn, conn:
             conn.execute("BEGIN IMMEDIATE")
             row = conn.execute("SELECT balance, locked FROM balances WHERE agent_id = ?", (agent_id,)).fetchone()
             if not row or float(row[0]) < amount_usd:
@@ -113,7 +114,7 @@ class SQLitePaymentGate(PaymentLedger):
             return True
 
     def release_bond(self, agent_id: str, amount_usd: float) -> None:
-        with self._lock, sqlite3.connect(self._path) as conn:
+        with self._lock, closing(sqlite3.connect(self._path)) as conn, conn:
             conn.execute("BEGIN IMMEDIATE")
             row = conn.execute("SELECT balance, locked FROM balances WHERE agent_id = ?", (agent_id,)).fetchone()
             if not row:
@@ -125,7 +126,7 @@ class SQLitePaymentGate(PaymentLedger):
             conn.commit()
 
     def forfeit_bond(self, agent_id: str, amount_usd: float) -> float:
-        with self._lock, sqlite3.connect(self._path) as conn:
+        with self._lock, closing(sqlite3.connect(self._path)) as conn, conn:
             conn.execute("BEGIN IMMEDIATE")
             row = conn.execute("SELECT locked FROM balances WHERE agent_id = ?", (agent_id,)).fetchone()
             if not row:

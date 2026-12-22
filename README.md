@@ -16,4 +16,4 @@ The final advisory decision is isolated in [`verification_policy.py`](verificati
 
 Reproduction: `python -B -m pytest -q tests/test_verify_reliability.py tests/test_claim_graph.py tests/test_verify_contract.py tests/test_verification_policy.py tests/test_firewall_middleware.py`.
 
-Windows Python 3.13: 49 targeted tests and 88 subtests passed. Full suite: 116 passed; three pre-existing SQLite file-handle cleanup failures remain. No new full-suite failures, production security claim or Rust/Rattle verification claim.
+Windows Python 3.13: all 122 pytest tests and 102 subtests passed; unittest also passed all 122 tests. The three pre-existing SQLite connection cleanup failures are fixed across the token, governance and payment stores. The synthetic GitHub workflow tests the real gate's expected denial without granting release authority. No production security or Rust/Rattle verification claim.

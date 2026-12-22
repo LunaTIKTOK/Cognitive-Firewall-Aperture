@@ -30,23 +30,24 @@ jobs:
       - name: Run benchmark
         run: python benchmark_firewall_economics.py
 
-      - name: Firewall CI gate (verify_output + Firewall.submit_response)
+      - name: Test synthetic uptime claim denial (real firewall gate)
         id: gate
-        run: python scripts/firewall_ci_gate.py
+        run: python scripts/firewall_ci_smoke.py
 
-      - name: Print enforcement summary
+      - name: Print synthetic denial test summary
+        if: success() && steps.gate.outcome == 'success'
+        env:
+          DECISION: ${{ steps.gate.outputs.decision }}
+          RETRY_TAX_USD: ${{ steps.gate.outputs.retry_tax_usd }}
+          EXPECTED_TOTAL_COST_USD: ${{ steps.gate.outputs.expected_total_cost_usd }}
+          RECOMMENDED_NEXT_ACTION: ${{ steps.gate.outputs.recommended_next_action }}
+          ALLOW_SECRETS: ${{ steps.gate.outputs.allow_secrets }}
         run: |
-          echo "decision=${{ steps.gate.outputs.decision }}"
-          echo "retry_tax_usd=${{ steps.gate.outputs.retry_tax_usd }}"
-          echo "expected_total_cost_usd=${{ steps.gate.outputs.expected_total_cost_usd }}"
-          echo "recommended_next_action=${{ steps.gate.outputs.recommended_next_action }}"
-
-      - name: Block secret-dependent execution unless decision is ALLOW or EXECUTE_SMALL
-        if: steps.gate.outputs.allow_secrets != 'true'
-        run: |
-          echo "Secret-dependent execution blocked by policy."
-          echo "decision=${{ steps.gate.outputs.decision }}"
-          echo "recommended_next_action=${{ steps.gate.outputs.recommended_next_action }}"
+          echo "decision=$DECISION"
+          echo "retry_tax_usd=$RETRY_TAX_USD"
+          echo "expected_total_cost_usd=$EXPECTED_TOTAL_COST_USD"
+          echo "recommended_next_action=$RECOMMENDED_NEXT_ACTION"
+          echo "allow_secrets=$ALLOW_SECRETS"
 
       - name: Upload benchmark artifacts
         if: always()
