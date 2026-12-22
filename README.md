@@ -17,3 +17,9 @@ The final advisory decision is isolated in [`verification_policy.py`](verificati
 Reproduction: `python -B -m pytest -q tests/test_verify_reliability.py tests/test_claim_graph.py tests/test_verify_contract.py tests/test_verification_policy.py tests/test_firewall_middleware.py`.
 
 Windows Python 3.13: all 122 pytest tests and 102 subtests passed; unittest also passed all 122 tests. The three pre-existing SQLite connection cleanup failures are fixed across the token, governance and payment stores. The synthetic GitHub workflow tests the real gate's expected denial without granting release authority. No production security or Rust/Rattle verification claim.
+
+## Token lifecycle contract
+
+The in-memory and SQLite stores in [`authority.py`](authority.py) share a transition table and preserve terminal states and original expiry. SQLite uses a writer transaction before lifecycle reads, with rollback and connection cleanup. The model is one authoritative SQLite file, not distributed or external-action atomicity; writer contention can still raise an operational error.
+
+`python -B -m pytest -q tests/test_token_store_contract.py` reproduces the 13 focused tests (95 subtests). The complete Windows Python 3.13 suite passed 135 pytest tests and 197 subtests; unittest passed all 135, and the synthetic CI gate smoke test passed. No changes to signing format or runtime authority.

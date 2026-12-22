@@ -54,81 +54,85 @@ class UsedTokenStore(Protocol):
 
 
 class InMemoryUsedTokenStore:
-    """Default non-persistent replay store used for local/dev tests."""
+    """Non-persistent token lifecycle store for local development and tests."""
 
     def __init__(self) -> None:
         self._status: dict[str, TokenStatus] = {}
         self._expiry: dict[str, str] = {}
         self._lock = threading.Lock()
 
-    def _is_expired(self, token_id: str) -> bool:
-        exp = self._expiry.get(token_id)
-        if not exp:
-            return False
-        parsed = datetime.fromisoformat(exp.replace("Z", "+00:00"))
-        return parsed <= datetime.now(timezone.utc)
+    def _status_locked(self, token_id: str) -> TokenStatus | None:
+        if token_id not in self._status:
+            return None
+        stored = self._status[token_id]
+        current = _effective_token_status(stored, self._expiry.get(token_id))
+        if current == "expired" and stored in ("issued", "pending"):
+            self._status[token_id] = "expired"
+        return current
 
     def get_status(self, token_id: str) -> TokenStatus | None:
         with self._lock:
-            status = self._status.get(token_id)
-            if status is None:
-                return None
-            if self._is_expired(token_id):
-                self._status[token_id] = "expired"
-                return "expired"
-            return status
+            return self._status_locked(token_id)
 
     def set_issued(self, token: GovernanceToken) -> None:
         with self._lock:
-            self._status[token.token_id] = "issued"
-            self._expiry[token.token_id] = token.expires_at
+            if token.token_id not in self._status:
+                self._status[token.token_id] = "issued"
+                self._expiry[token.token_id] = token.expires_at
+
+    def _transition(self, token_id: str, target: TokenStatus) -> bool:
+        with self._lock:
+            current = self._status_locked(token_id)
+            if current not in _TOKEN_PREDECESSORS[target]:
+                return False
+            self._status[token_id] = target
+            return True
 
     def mark_pending(self, token_id: str) -> bool:
-        with self._lock:
-            status = self._status.get(token_id)
-            if status is None:
-                return False
-            if self._is_expired(token_id):
-                self._status[token_id] = "expired"
-                return False
-            if status != "issued":
-                return False
-            self._status[token_id] = "pending"
-            return True
+        return self._transition(token_id, "pending")
 
     def mark_consumed(self, token_id: str) -> bool:
-        with self._lock:
-            status = self._status.get(token_id)
-            if status is None:
-                return False
-            if self._is_expired(token_id):
-                self._status[token_id] = "expired"
-                return False
-            if status not in {"issued", "pending"}:
-                return False
-            self._status[token_id] = "consumed"
-            return True
+        return self._transition(token_id, "consumed")
 
     def mark_revoked(self, token_id: str) -> bool:
-        with self._lock:
-            status = self._status.get(token_id)
-            if status is None:
-                return False
-            if self._is_expired(token_id):
-                self._status[token_id] = "expired"
-                return False
-            if status in {"consumed", "expired", "revoked"}:
-                return False
-            self._status[token_id] = "revoked"
-            return True
+        return self._transition(token_id, "revoked")
+
+
+_TOKEN_PREDECESSORS: dict[TokenStatus, tuple[TokenStatus, ...]] = {
+    "pending": ("issued",),
+    "consumed": ("issued", "pending"),
+    "revoked": ("issued", "pending"),
+}
+
+
+def _effective_token_status(status: object, expires_at: object) -> TokenStatus:
+    """Preserve stored terminal states regardless of expiry metadata.
+
+    Invalid active records and unknown statuses appear revoked without
+    rewriting the record. Only valid active records can become expired.
+    """
+    if status == "consumed":
+        return "consumed"
+    if status == "revoked":
+        return "revoked"
+    if status == "expired":
+        return "expired"
+    if status not in ("issued", "pending") or not isinstance(expires_at, str):
+        return "revoked"
+    try:
+        expiry = _parse_iso8601(expires_at)
+    except (ValueError, OverflowError):
+        return "revoked"
+    if expiry <= datetime.now(timezone.utc):
+        return "expired"
+    return "issued" if status == "issued" else "pending"
 
 
 class SQLiteUsedTokenStore:
-    """Persistent token lifecycle store for production hardening."""
+    """Persistent lifecycle store shared through one authoritative SQLite file."""
 
     def __init__(self, path: str) -> None:
         self._path = path
-        self._lock = threading.Lock()
         with closing(sqlite3.connect(self._path)) as conn, conn:
             conn.execute(
                 """
@@ -140,33 +144,42 @@ class SQLiteUsedTokenStore:
                 )
                 """
             )
-            conn.commit()
 
-    def _now_iso(self) -> str:
+    @staticmethod
+    def _now_iso() -> str:
         return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
 
-    def _normalize_status(self, status: str, expires_at: str) -> TokenStatus:
-        expiry = datetime.fromisoformat(expires_at.replace("Z", "+00:00"))
-        if expiry <= datetime.now(timezone.utc) and status not in {"consumed", "revoked"}:
-            return "expired"
-        return status  # type: ignore[return-value]
+    def _update_status(
+        self, conn: sqlite3.Connection, token_id: str, status: TokenStatus
+    ) -> None:
+        conn.execute(
+            "UPDATE token_status SET status = ?, updated_at = ? WHERE token_id = ?",
+            (status, self._now_iso(), token_id),
+        )
+
+    def _status_in_transaction(
+        self, conn: sqlite3.Connection, token_id: str
+    ) -> TokenStatus | None:
+        row = conn.execute(
+            "SELECT status, expires_at FROM token_status WHERE token_id = ?",
+            (token_id,),
+        ).fetchone()
+        if row is None:
+            return None
+        stored, expires_at = row
+        current = _effective_token_status(stored, expires_at)
+        if current == "expired" and stored in ("issued", "pending"):
+            self._update_status(conn, token_id, "expired")
+        return current
 
     def get_status(self, token_id: str) -> TokenStatus | None:
-        with self._lock, closing(sqlite3.connect(self._path)) as conn, conn:
-            row = conn.execute("SELECT status, expires_at FROM token_status WHERE token_id = ?", (token_id,)).fetchone()
-            if not row:
-                return None
-            status = self._normalize_status(str(row[0]), str(row[1]))
-            if status == "expired":
-                conn.execute(
-                    "UPDATE token_status SET status = ?, updated_at = ? WHERE token_id = ?",
-                    ("expired", self._now_iso(), token_id),
-                )
-                conn.commit()
-            return status
+        with closing(sqlite3.connect(self._path)) as conn, conn:
+            # Reading can persist expiry, so reserve the writer before reading.
+            conn.execute("BEGIN IMMEDIATE")
+            return self._status_in_transaction(conn, token_id)
 
     def set_issued(self, token: GovernanceToken) -> None:
-        with self._lock, closing(sqlite3.connect(self._path)) as conn, conn:
+        with closing(sqlite3.connect(self._path)) as conn, conn:
             conn.execute(
                 """
                 INSERT INTO token_status(token_id, status, expires_at, updated_at)
@@ -175,31 +188,24 @@ class SQLiteUsedTokenStore:
                 """,
                 (token.token_id, "issued", token.expires_at, self._now_iso()),
             )
-            conn.commit()
 
-    def _transition(self, token_id: str, from_statuses: set[str], to_status: TokenStatus) -> bool:
-        with self._lock, closing(sqlite3.connect(self._path)) as conn, conn:
-            row = conn.execute("SELECT status, expires_at FROM token_status WHERE token_id = ?", (token_id,)).fetchone()
-            if not row:
+    def _transition(self, token_id: str, target: TokenStatus) -> bool:
+        with closing(sqlite3.connect(self._path)) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            current = self._status_in_transaction(conn, token_id)
+            if current not in _TOKEN_PREDECESSORS[target]:
                 return False
-            current = self._normalize_status(str(row[0]), str(row[1]))
-            if current not in from_statuses:
-                return False
-            conn.execute(
-                "UPDATE token_status SET status = ?, updated_at = ? WHERE token_id = ?",
-                (to_status, self._now_iso(), token_id),
-            )
-            conn.commit()
+            self._update_status(conn, token_id, target)
             return True
 
     def mark_pending(self, token_id: str) -> bool:
-        return self._transition(token_id, {"issued"}, "pending")
+        return self._transition(token_id, "pending")
 
     def mark_consumed(self, token_id: str) -> bool:
-        return self._transition(token_id, {"issued", "pending"}, "consumed")
+        return self._transition(token_id, "consumed")
 
     def mark_revoked(self, token_id: str) -> bool:
-        return self._transition(token_id, {"issued", "pending"}, "revoked")
+        return self._transition(token_id, "revoked")
 
 
 def create_used_token_store_from_env() -> UsedTokenStore:
