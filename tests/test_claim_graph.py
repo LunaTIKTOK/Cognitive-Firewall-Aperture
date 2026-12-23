@@ -26,6 +26,63 @@ class ClaimGraphTests(unittest.TestCase):
         self.assertEqual(graph.time_scope, "forward_looking")
         self.assertTrue(any(item.type == "validation" for item in graph.required_evidence))
 
+    def test_time_scope_word_boundaries(self) -> None:
+        cases = [
+            ("The device is powered", "present"),
+            ("This label", None),
+            ("willow tree", None),
+            ("The spare lamp", None),
+            ("A nearby tree", None),
+            ("The lights ARE on.", "present"),
+            ("Today, the lamp works", "present"),
+            ("The lamp will glow", "forward_looking"),
+            ("The lamp is going to glow", "forward_looking"),
+            ("The lamp is ready by Friday", "forward_looking"),
+        ]
+        for text, expected in cases:
+            with self.subTest(text=text):
+                self.assertEqual(build_claim_graph(text).time_scope, expected)
+
+    def test_numeric_grouping_and_clause_commas(self) -> None:
+        text = "The count is 1,200,000, the limit is 2,500"
+        atomic = decompose_claim(text)
+        self.assertEqual([item.text for item in atomic], [
+            "The count is 1,200,000", "the limit is 2,500",
+        ])
+        self.assertTrue(all(item.independently_testable for item in atomic))
+
+    def test_uncertain_split_preserves_qualifiers(self) -> None:
+        for text in (
+            "The device is powered, at night",
+            "In cold weather, the device is powered",
+            "The device is powered and only during daylight",
+            "The device is powered because of stored energy",
+            "The device is powered; indoors; the lamp is bright",
+            "The device is powered and leadership changes",
+            "The device is powered, replacement parts available",
+            "The device is powered and improvement plans",
+        ):
+            with self.subTest(text=text):
+                atomic = decompose_claim(text)
+                self.assertEqual([item.text for item in atomic], [text])
+                self.assertFalse(atomic[0].independently_testable)
+
+    def test_recognized_segments_keep_order_deduplication_and_ids(self) -> None:
+        first = "The device is powered"
+        second = "The lamp is bright"
+        atomic = decompose_claim(f"{first} and {second}; {first}.")
+        self.assertEqual([item.text for item in atomic], [first, second])
+        self.assertEqual([item.id for item in atomic], [
+            decompose_claim(first)[0].id, decompose_claim(second)[0].id,
+        ])
+        self.assertTrue(all(item.independently_testable for item in atomic))
+
+    def test_empty_and_unrecognized_text(self) -> None:
+        self.assertEqual(decompose_claim("   "), [])
+        atomic = decompose_claim("This label")
+        self.assertEqual([item.text for item in atomic], ["This label"])
+        self.assertFalse(atomic[0].independently_testable)
+
     def test_vague_claim(self) -> None:
         text = "This system is better"
         graph = build_claim_graph(text, claim_type="opinion")

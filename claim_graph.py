@@ -27,6 +27,7 @@ class AtomicClaim:
     id: str
     text: str
     normalized_text: str
+    # Advisory heuristic only; independent testability is not verified.
     independently_testable: bool = True
 
 
@@ -80,22 +81,22 @@ def _deterministic_id(prefix: str, value: str) -> str:
 
 
 def _looks_testable(text: str) -> bool:
-    lowered = text.lower()
-    verbs = (
-        " is ", " are ", " will ", " can ", " should ", " has ", " have ",
-        " increase", " decrease", " dominate", " lead", " replace", " improve",
-        " requires", " depends",
-    )
-    return len(text) >= MIN_ATOMIC_CHARS and any(token in f" {lowered} " for token in verbs)
+    return len(text) >= MIN_ATOMIC_CHARS and bool(re.search(
+        r"\b(?:is|are|will|can|should|has|have|requires|depends|"
+        r"(?:increase|decrease|dominate|replace|improve)(?:s|d)?|lead(?:s|ing)?)\b",
+        text,
+        flags=re.IGNORECASE,
+    ))
 
 
 def decompose_claim(claim_text: str) -> list[AtomicClaim]:
-    """Split claim text into de-duplicated independently testable atomic claims."""
+    """Suggest claim segments using advisory heuristics, without verifying independence or truth."""
     normalized = normalize_text(claim_text)
-    pieces = re.split(r"\band\b|\bbecause\b|,|;", normalized, flags=re.IGNORECASE)
+    pieces = re.split(r"\band\b|\bbecause\b|(?<!\d),|,(?!\d)|;", normalized, flags=re.IGNORECASE)
 
     seen: set[str] = set()
     atomic: list[AtomicClaim] = []
+    has_unrecognized = False
     for piece in pieces:
         cleaned = normalize_text(piece.strip(" ."))
         if not cleaned:
@@ -103,9 +104,8 @@ def decompose_claim(claim_text: str) -> list[AtomicClaim]:
         key = cleaned.lower()
         if key in seen:
             continue
-        if len(cleaned) < MIN_ATOMIC_CHARS:
-            continue
         if not _looks_testable(cleaned):
+            has_unrecognized = True
             continue
         seen.add(key)
         atomic.append(
@@ -117,14 +117,16 @@ def decompose_claim(claim_text: str) -> list[AtomicClaim]:
             )
         )
 
-    if not atomic and normalized:
+    if (not atomic or has_unrecognized) and normalized:
+        # Preserve qualifiers and their connectors when a split is uncertain.
+        atomic.clear()
         fallback = normalized.strip(" .")
         atomic.append(
             AtomicClaim(
                 id=_deterministic_id("atomic", fallback),
                 text=fallback,
                 normalized_text=fallback.lower(),
-                independently_testable=_looks_testable(fallback),
+                independently_testable=not has_unrecognized and _looks_testable(fallback),
             )
         )
     return atomic
@@ -207,10 +209,11 @@ def infer_evidence_needs(claim: Claim) -> list[EvidenceNeed]:
 
 
 def _infer_time_scope(text: str) -> str | None:
+    """Return an advisory time label from lexical cues, not a verified interpretation."""
     lowered = text.lower()
-    if any(token in lowered for token in ("will", "going to", "next", "future", "by ")):
+    if re.search(r"\b(?:will|going\s+to|next|future)\b|\bby\s+", lowered):
         return "forward_looking"
-    if any(token in lowered for token in ("currently", "today", "now", "is", "are")):
+    if re.search(r"\b(?:currently|today|now|is|are)\b", lowered):
         return "present"
     return None
 
