@@ -4,9 +4,12 @@ import json
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from intent_classification import IntentClass
+
+if TYPE_CHECKING:
+    from policy_snapshot import PolicySnapshot
 
 
 class RuntimeState(str, Enum):
@@ -152,12 +155,26 @@ def evaluate_runtime_governance(
     constraints: list[Constraint] | None = None,
     context: dict[str, Any] | None = None,
     policy_pack_paths: list[str] | None = None,
+    policy_snapshot: PolicySnapshot | None = None,
+    expected_revision: str | None = None,
 ) -> GovernanceDecision:
+    if policy_snapshot is not None:
+        from policy_snapshot import PolicySnapshot
+
+        if type(policy_snapshot) is not PolicySnapshot:
+            raise TypeError('Expected an owner-provisioned PolicySnapshot')
+        if policy_pack_paths is not None:
+            raise ValueError("policy_snapshot and policy_pack_paths are mutually exclusive")
+        if not isinstance(expected_revision, str) or expected_revision != policy_snapshot.revision:
+            raise ValueError("Missing or mismatched policy revision")
+    elif expected_revision is not None:
+        raise ValueError("expected_revision requires a policy_snapshot")
+
     context = context or {}
     violations: list[GovernanceViolation] = []
     correction: CorrectionRequirement | None = None
 
-    if requested_next_state not in DEFAULT_TRANSITIONS.get(current_state, set()):
+    if requested_next_state not in DEFAULT_TRANSITIONS.get(current_state, ()):
         violations.append(GovernanceViolation("STATE-TRANSITION", "HARD", "Requested state transition is not allowed"))
         correction = _base_correction("DOWNGRADE_TO_READ_ONLY", RuntimeState.READ_ONLY)
 
@@ -196,14 +213,22 @@ def evaluate_runtime_governance(
             violations.append(GovernanceViolation(c.policy_id, c.level, "Denied by tool constraint"))
             correction = _base_correction("RETRY_WITH_SOURCE", RuntimeState.READ_ONLY)
 
-    for rule in _load_pack_rules(policy_pack_paths):
-        if not _rule_applies(
-            rule=rule,
-            current_state=current_state,
-            requested_next_state=requested_next_state,
-            intent_class=intent_class,
-        ):
-            continue
+    if policy_snapshot is None:
+        matching_rules = (
+            rule for rule in _load_pack_rules(policy_pack_paths)
+            if _rule_applies(
+                rule=rule,
+                current_state=current_state,
+                requested_next_state=requested_next_state,
+                intent_class=intent_class,
+            )
+        )
+    else:
+        matching_rules = policy_snapshot.matching_rules(
+            current_state, requested_next_state, intent_class
+        )
+
+    for rule in matching_rules:
         violations.append(
             GovernanceViolation(
                 policy_id=rule.id,

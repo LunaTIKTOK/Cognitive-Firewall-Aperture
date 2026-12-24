@@ -4,11 +4,11 @@ Earlier prototype for checking policy before an agent action. Start with the [th
 
 The graph examples and utility are in `claim_graph.py`; `python -B demo_domain_mismatch.py` runs a local fixture.
 
-For a smaller, runnable example of approval and recovery, see the [CF-KYA Refund Sandbox](https://github.com/LunaTIKTOK/cf-kya-refund-sandbox).
+For a smaller, runnable example of approval and recovery, see the [CF-KYA Refund Sandbox](https://github.com/PetitLapinLabs/cf-kya-refund-sandbox).
 
-**[Dynamic Key Broker](https://github.com/LunaTIKTOK/Cognitive-Firewall-Aperture/tree/dynamic-key-broker-pilot/experiments/dynamic-key-broker)** — Synthetic AES-GCM encryption, one-use decrypt permits, revocation, rotation, and bounded per-key usage. 39 local tests passed; no production key management or authentication integration.
+**[Dynamic Key Broker](https://github.com/PetitLapinLabs/Cognitive-Firewall-Aperture/tree/dynamic-key-broker-pilot/experiments/dynamic-key-broker)** — Synthetic AES-GCM encryption, one-use decrypt permits, revocation, rotation, and bounded per-key usage. 39 local tests passed; no production key management or authentication integration.
 
-[Previous README and examples](https://github.com/LunaTIKTOK/Cognitive-Firewall-Aperture/commits/main/README.md)
+[Previous README and examples](https://github.com/PetitLapinLabs/Cognitive-Firewall-Aperture/commits/main/README.md)
 
 ## Verification policy refactor
 
@@ -23,3 +23,7 @@ Windows Python 3.13: all 122 pytest tests and 102 subtests passed; unittest also
 The in-memory and SQLite stores in [`authority.py`](authority.py) share a transition table and preserve terminal states and original expiry. SQLite uses a writer transaction before lifecycle reads, with rollback and connection cleanup. The model is one authoritative SQLite file, not distributed or external-action atomicity; writer contention can still raise an operational error.
 
 `python -B -m pytest -q tests/test_token_store_contract.py` reproduces the 13 focused tests (95 subtests). The complete Windows Python 3.13 suite passed 135 pytest tests and 197 subtests; unittest passed all 135, and the synthetic CI gate smoke test passed. No changes to signing format or runtime authority.
+
+## Scalable policy snapshots
+
+[Versioned policy engine](docs/scalable_policy.md) — Opt-in immutable, indexed policy snapshots. 165 tests and 1,876 subtests pass; 1,568 identical decisions with zero per-request policy file reads. Local benchmark, not production authorization.
