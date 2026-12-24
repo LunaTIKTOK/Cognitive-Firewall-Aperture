@@ -27,3 +27,5 @@ The in-memory and SQLite stores in [`authority.py`](authority.py) share a transi
 ## Scalable policy snapshots
 
 [Versioned policy engine](docs/scalable_policy.md) — Opt-in immutable, indexed policy snapshots. 165 tests and 1,876 subtests pass; 1,568 identical decisions with zero per-request policy file reads. Local benchmark, not production authorization.
+
+[Authenticated policy activation](docs/policy_activation.md) - Monotonic exact-head pins, crash recovery, competing writer rejection and revision-bound advisory receipts. 29 activation tests, 194 full-suite tests and 1,885 subtests passed. Local four-worker benchmark: 512 exact-parity decisions; not deployment or execution authority.
