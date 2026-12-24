@@ -37,3 +37,7 @@ The in-memory and SQLite stores in [`authority.py`](authority.py) share a transi
 [Cross-process effect reconciliation](docs/effect_reconciliation.md) - Atomic grant-bound enqueue, stable work identity, separate durable receiver, authenticated receipt membership and explicit UNKNOWN recovery after response loss. 249 tests and 2,219 subtests passed; 64 recovery calls produced 32 synthetic effects across two databases. No external exactly-once or real authority claim.
 
 [Native durable checkpoint recovery](docs/checkpoint_recovery.md) - Real LangGraph SqliteSaver, same-thread process restart, independent receipt reconciliation, explicit uncertain retry and wrong-thread migration guard. Native baseline duplicated a synthetic effect; CFA retained one. 271 tests and 2,219 subtests passed. Local research only, not an upstream release or real authorization.
+
+## Developer installation (research alpha)
+
+[Install and run the namespaced CFA package](docs/developer_install.md). The wheel installs only `petit_lapin_cfa` and preserves the original MIT license. Verified offline: 275 tests, 2,219 subtests, and one synthetic LangGraph effect recovered with the same receipt from a fresh installed wheel. No PyPI release, production authorization, or third-party deployment claimed.
