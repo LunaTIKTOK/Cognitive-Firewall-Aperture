@@ -238,6 +238,10 @@ check_aliases()
             self.run_contract(script + EXPORTS, base=ROOT, cwd=directory,
                               dependencies=roots)
 
+    @unittest.skipIf(
+        sys.version_info < (3, 11),
+        'The installable CFA distribution requires Python >=3.11. Python 3.10 covers legacy checkout compatibility only.',
+    )
     def test_offline_wheel_and_checkpoint_example(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()

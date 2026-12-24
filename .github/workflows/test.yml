@@ -5,18 +5,50 @@ on:
   pull_request:
   workflow_dispatch:
 
+env:
+  LANGSMITH_TRACING: 'false'
+  LANGCHAIN_TRACING_V2: 'false'
+  LANGCHAIN_TRACING: 'false'
+  PIP_DISABLE_PIP_VERSION_CHECK: '1'
+  PIP_NO_INPUT: '1'
+
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
         python-version: ["3.10", "3.11"]
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Verify wheel test version gate
+        run: |
+          python - <<'PY'
+          import sys
+          import unittest
+
+          suite = unittest.defaultTestLoader.discover(
+              'tests', pattern='test_cfa_package_contract.py'
+          )
+          if suite.countTestCases() != 4:
+              raise SystemExit('Expected four package contract tests')
+          from test_cfa_package_contract import PackageContractTests
+
+          gated = {
+              name for name in unittest.defaultTestLoader.getTestCaseNames(PackageContractTests)
+              if getattr(getattr(PackageContractTests, name), '__unittest_skip__', False)
+          }
+          expected = ({'test_offline_wheel_and_checkpoint_example'}
+                      if sys.version_info < (3, 11) else set())
+          if getattr(PackageContractTests, '__unittest_skip__', False) or gated != expected:
+              raise SystemExit(f'Unexpected package test gates: {gated}, expected {expected}')
+          PY
       - name: Run tests and demos
         run: |
           python -m unittest discover -s tests -v
@@ -24,3 +56,61 @@ jobs:
           python demo_speculative_mode.py
           python demo_simulation_speculation.py
           python examples/mcp_demo.py
+
+  package-validation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      PIP_CONFIG_FILE: /dev/null
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Create isolated environment and resolve pinned dependencies
+        run: |
+          venv_dir="$(mktemp -d "$RUNNER_TEMP/cfa-venv.XXXXXXXX")"
+          python -m venv "$venv_dir"
+          echo "$venv_dir/bin" >> "$GITHUB_PATH"
+          "$venv_dir/bin/python" -I - <<'PY'
+          import re
+          import subprocess
+          import sys
+          import tomllib
+          from pathlib import Path
+
+          if Path(sys.prefix).resolve().is_relative_to(Path.cwd().resolve()):
+              raise SystemExit('Dependency environment must be outside the checkout')
+          with open('pyproject.toml', 'rb') as stream:
+              project = tomllib.load(stream)
+          requirements = [
+              *project['build-system']['requires'],
+              *project['project']['dependencies'],
+          ]
+          if not all(re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]*==[A-Za-z0-9][A-Za-z0-9.!+_-]*', requirement)
+                     for requirement in requirements):
+              raise SystemExit('Expected exact package version pins from pyproject.toml')
+          subprocess.run([
+              sys.executable, '-I', '-m', 'pip', '--isolated', 'install',
+              '--index-url', 'https://pypi.org/simple', '--no-input',
+              '--disable-pip-version-check', '--no-cache-dir', *requirements,
+          ], check=True)
+          PY
+          "$venv_dir/bin/python" -I -m pip --isolated check
+      - name: Run full test suite with real SDK dependencies
+        run: python -m unittest discover -s tests -v
+      - name: Require all four package contracts to pass without skips
+        run: |
+          python - <<'PY'
+          import unittest
+
+          suite = unittest.defaultTestLoader.discover(
+              'tests', pattern='test_cfa_package_contract.py'
+          )
+          result = unittest.TextTestRunner(verbosity=2).run(suite)
+          if (result.testsRun != 4 or result.skipped or result.expectedFailures
+                  or not result.wasSuccessful()):
+              raise SystemExit('All four package contracts must execute and pass without skips')
+          PY
