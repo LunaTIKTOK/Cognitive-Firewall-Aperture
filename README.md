@@ -31,3 +31,5 @@ The in-memory and SQLite stores in [`authority.py`](authority.py) share a transi
 [Authenticated policy activation](docs/policy_activation.md) - Monotonic exact-head pins, crash recovery, competing writer rejection and revision-bound advisory receipts. 29 activation tests, 194 full-suite tests and 1,885 subtests passed. Local four-worker benchmark: 512 exact-parity decisions; not deployment or execution authority.
 
 [LangChain advisory policy tool](docs/langchain_policy_tool.md) - Real SDK ToolCall envelopes, strict owner-bound policy/facts, request-bound advisory receipts, restart and concurrent activation checks. 208 tests and 2,152 subtests passed. 512 local native tool calls with exact receipt parity; no execution authority.
+
+[Atomic synthetic draft dispatch](docs/atomic_dispatch.md) - Real LangGraph ToolNode, exact owner-bound local grants, policy-head serialization, revocation, replay and abrupt process interruption recovery. 228 tests and 2,219 subtests passed; 64 native calls produced exactly 32 local effects. Synthetic same-database effects only, not production authorization.
