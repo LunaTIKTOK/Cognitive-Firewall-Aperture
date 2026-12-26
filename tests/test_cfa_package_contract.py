@@ -261,6 +261,7 @@ check_aliases()
             self.assertEqual(wheel.name,
                              'cognitive_firewall_aperture-0.1.0a1-py3-none-any.whl')
             expected = {f'{PACKAGE}/{name}.py' for name in (*MODULES, '__init__', '__main__')}
+            expected.add(f'{PACKAGE}/cfa_mcp_effect_boundary.py')
             with ZipFile(wheel) as archive:
                 names = archive.namelist()
                 self.assertEqual(len(names), len(set(names)))
@@ -283,7 +284,14 @@ check_aliases()
             self.run_python('-m', 'pip', 'install', '--no-index', '--no-deps',
                             '--target', str(target), str(wheel), cwd=root)
             roots = dependency_roots()
-            output = self.run_contract('import importlib.util\n' + EXPORTS + DEMO,
+            boundary = r'''
+module = importlib.import_module(package_name + '.cfa_mcp_effect_boundary')
+check_origin(module, 'cfa_mcp_effect_boundary.py')
+if 'cfa_mcp_effect_boundary' in sys.modules:
+    raise AssertionError('Unexpected transport module alias')
+check_aliases()
+'''
+            output = self.run_contract('import importlib.util\n' + EXPORTS + boundary + DEMO,
                                        base=target, cwd=root, dependencies=roots,
                                        wheel=True)
             result = json.loads(output)
