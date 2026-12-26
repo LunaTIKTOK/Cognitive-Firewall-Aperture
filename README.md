@@ -41,3 +41,7 @@ The in-memory and SQLite stores in [`authority.py`](authority.py) share a transi
 ## Developer installation (research alpha)
 
 [Install and run the namespaced CFA package](docs/developer_install.md). The wheel installs only `petit_lapin_cfa` and preserves the original MIT license. Verified offline: 275 tests, 2,219 subtests, and one synthetic LangGraph effect recovered with the same receipt from a fresh installed wheel. No PyPI release, production authorization, or third-party deployment claimed.
+
+## MCP effect boundary (local research alpha)
+
+[Installable owner-bound transport adapter](experiments/mcp_effect_boundary/CFA_MCP_EFFECT_BOUNDARY.md) · [Verified installed-wheel regression](experiments/mcp_effect_boundary/VERIFICATION.md). A real MCP child committed a local synthetic effect and disconnected **before sender acknowledgement**, then a fresh process recovered the exact original receipt without repeating the effect. Two independent owner bindings, six passing fixture stages, and negative route/operation controls. Trusted same-host storage and host-supplied identity only; not production authorization, remote authentication, or a distributed exactly-once guarantee.
