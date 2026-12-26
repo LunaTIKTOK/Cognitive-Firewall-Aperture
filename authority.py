@@ -7,6 +7,7 @@ import os
 import sqlite3
 import threading
 import uuid
+from contextlib import closing
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Literal, Protocol
@@ -128,7 +129,8 @@ class SQLiteUsedTokenStore:
     def __init__(self, path: str) -> None:
         self._path = path
         self._lock = threading.Lock()
-        with sqlite3.connect(self._path) as conn:
+        # The connection context manages transactions; closing releases the connection.
+        with closing(sqlite3.connect(self._path)) as conn, conn:
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS token_status (
@@ -139,7 +141,6 @@ class SQLiteUsedTokenStore:
                 )
                 """
             )
-            conn.commit()
 
     def _now_iso(self) -> str:
         return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
@@ -151,8 +152,13 @@ class SQLiteUsedTokenStore:
         return status  # type: ignore[return-value]
 
     def get_status(self, token_id: str) -> TokenStatus | None:
-        with self._lock, sqlite3.connect(self._path) as conn:
-            row = conn.execute("SELECT status, expires_at FROM token_status WHERE token_id = ?", (token_id,)).fetchone()
+        with self._lock, closing(sqlite3.connect(self._path)) as conn, conn:
+            # Reserve the writer before reading because expiry may require an update.
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute(
+                "SELECT status, expires_at FROM token_status WHERE token_id = ?",
+                (token_id,),
+            ).fetchone()
             if not row:
                 return None
             status = self._normalize_status(str(row[0]), str(row[1]))
@@ -161,11 +167,10 @@ class SQLiteUsedTokenStore:
                     "UPDATE token_status SET status = ?, updated_at = ? WHERE token_id = ?",
                     ("expired", self._now_iso(), token_id),
                 )
-                conn.commit()
             return status
 
     def set_issued(self, token: GovernanceToken) -> None:
-        with self._lock, sqlite3.connect(self._path) as conn:
+        with self._lock, closing(sqlite3.connect(self._path)) as conn, conn:
             conn.execute(
                 """
                 INSERT INTO token_status(token_id, status, expires_at, updated_at)
@@ -174,11 +179,15 @@ class SQLiteUsedTokenStore:
                 """,
                 (token.token_id, "issued", token.expires_at, self._now_iso()),
             )
-            conn.commit()
 
     def _transition(self, token_id: str, from_statuses: set[str], to_status: TokenStatus) -> bool:
-        with self._lock, sqlite3.connect(self._path) as conn:
-            row = conn.execute("SELECT status, expires_at FROM token_status WHERE token_id = ?", (token_id,)).fetchone()
+        with self._lock, closing(sqlite3.connect(self._path)) as conn, conn:
+            # Serialize the read and update across store instances sharing this database.
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute(
+                "SELECT status, expires_at FROM token_status WHERE token_id = ?",
+                (token_id,),
+            ).fetchone()
             if not row:
                 return False
             current = self._normalize_status(str(row[0]), str(row[1]))
@@ -188,7 +197,6 @@ class SQLiteUsedTokenStore:
                 "UPDATE token_status SET status = ?, updated_at = ? WHERE token_id = ?",
                 (to_status, self._now_iso(), token_id),
             )
-            conn.commit()
             return True
 
     def mark_pending(self, token_id: str) -> bool:
